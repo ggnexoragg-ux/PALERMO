@@ -81,6 +81,7 @@ html,body{margin:0;padding:0;background:#08070d}body{min-height:100vh}
 }
 
 .leaderboardButton{padding:8px 11px!important;font-size:10px!important;letter-spacing:.1em!important;background:#12151f!important;border-color:#34405c!important;color:#c7d5f2!important}
+.publicProfileBackdrop{z-index:80!important}
 .leaderboardBackdrop{position:fixed;inset:0;z-index:75;background:rgba(5,4,9,.86);backdrop-filter:blur(10px);display:grid;place-items:center;padding:18px}
 .leaderboardModal{width:min(920px,100%);max-height:90vh;overflow:auto;padding:24px}
 .leaderboardHead{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;margin-bottom:18px}
