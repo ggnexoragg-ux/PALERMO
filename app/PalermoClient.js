@@ -5588,7 +5588,7 @@ export default function PalermoClient() {
       )}
 
       {publicProfileOpen && (
-        <div className="authBackdrop" onClick={() => setPublicProfileOpen(false)}>
+        <div className="authBackdrop publicProfileBackdrop" onClick={() => setPublicProfileOpen(false)}>
           <div className="authModal publicProfileModal card" onClick={e => e.stopPropagation()}>
             <div className="authHead">
               <div>
