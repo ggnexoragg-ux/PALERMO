@@ -635,6 +635,7 @@ export default function PalermoClient() {
   const [leaderboardRows, setLeaderboardRows] = useState([])
   const [leaderboardLoading, setLeaderboardLoading] = useState(false)
   const [leaderboardError, setLeaderboardError] = useState('')
+  const [matchResultError, setMatchResultError] = useState('')
   const [shareStatus, setShareStatus] = useState('')
   const [matchHistory, setMatchHistory] = useState([])
   const [matchHistoryLoading, setMatchHistoryLoading] = useState(false)
@@ -910,13 +911,32 @@ export default function PalermoClient() {
         headers: authHeaders(),
         body: JSON.stringify({ refresh_token: parsed.refresh_token }),
       })
-      if (!res.ok) throw new Error('refresh_failed')
-      const session = await res.json()
-      saveAuthSession(session)
-      await loadProfile(session.user?.id, session.access_token, session.user?.user_metadata?.username)
-    } catch {
-      saveAuthSession(null)
-      setProfile(null)
+      const payload = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        const error = new Error(payload?.msg || payload?.message || payload?.error_description || `HTTP ${res.status}`)
+        error.status = res.status
+        error.code = payload?.code || payload?.error || ''
+        throw error
+      }
+      saveAuthSession(payload)
+      await loadProfile(payload.user?.id, payload.access_token, payload.user?.user_metadata?.username)
+    } catch (error) {
+      console.error('Palermo saved-session restore failed:', error)
+      const errorCode = `${error?.code || ''} ${error?.message || ''}`.toLowerCase()
+      const definitelyInvalidSession = [400, 401, 403].includes(Number(error?.status)) &&
+        /invalid|expired|revoked|refresh.?token|token.?not.?found/.test(errorCode)
+
+      // A paused or unreachable backend is a transient failure, not proof that the
+      // user's refresh token is invalid. Keep it so the next visit can recover.
+      if (definitelyInvalidSession) {
+        saveAuthSession(null)
+        setProfile(null)
+      } else {
+        setAuthStatus('error')
+        setAuthMessage(lang === 'el'
+          ? 'Δεν ήταν δυνατή η σύνδεση στον server. Η αποθηκευμένη σύνδεσή σου διατηρήθηκε· δοκίμασε ξανά όταν επανέλθει η υπηρεσία.'
+          : 'Could not reconnect to the server. Your saved sign-in was kept; try again when the service is available.')
+      }
     }
   }
 
@@ -1142,16 +1162,45 @@ export default function PalermoClient() {
     setLeaderboardLoading(true)
     setLeaderboardError('')
     try {
-      const res = await fetch(`${SUPABASE_URL}/rest/v1/palermo_profiles?select=id,username,avatar_url,games_played,wins,losses,mvps,achievements&games_played=gt.0&order=wins.desc,mvps.desc,games_played.asc&limit=100`, {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/palermo_profiles?select=id,username,avatar_url,games_played,wins,losses,mvps,achievements&games_played=gt.0&order=wins.desc,games_played.asc,mvps.desc&limit=100`, {
         headers: REGISTRY_HEADERS,
         cache: 'no-store',
       })
-      if (!res.ok) throw new Error('leaderboard_failed')
-      const rows = await res.json()
-      setLeaderboardRows(Array.isArray(rows) ? rows : [])
-    } catch {
+      const payload = await res.json().catch(() => null)
+      if (!res.ok) {
+        const detail = [payload?.message, payload?.details, payload?.hint]
+          .filter(value => typeof value === 'string' && value.trim())
+          .join(' ')
+        throw new Error(detail || `HTTP ${res.status}`)
+      }
+
+      const rows = Array.isArray(payload) ? payload : []
+      const numeric = value => Number.isFinite(Number(value)) ? Number(value) : 0
+      rows.sort((left, right) => {
+        const wins = numeric(right.wins) - numeric(left.wins)
+        if (wins) return wins
+
+        const leftGames = Math.max(0, numeric(left.games_played))
+        const rightGames = Math.max(0, numeric(right.games_played))
+        const leftRate = leftGames ? numeric(left.wins) / leftGames : 0
+        const rightRate = rightGames ? numeric(right.wins) / rightGames : 0
+        const winRate = rightRate - leftRate
+        if (winRate) return winRate
+
+        const mvps = numeric(right.mvps) - numeric(left.mvps)
+        if (mvps) return mvps
+
+        const games = rightGames - leftGames
+        if (games) return games
+        return String(left.username || '').localeCompare(String(right.username || ''))
+      })
+      setLeaderboardRows(rows)
+    } catch (error) {
+      console.error('Palermo leaderboard request failed:', error)
       setLeaderboardRows([])
-      setLeaderboardError(lang === 'el' ? 'Δεν ήταν δυνατή η φόρτωση του leaderboard.' : 'Could not load the leaderboard.')
+      setLeaderboardError(lang === 'el'
+        ? 'Δεν ήταν δυνατή η φόρτωση της κατάταξης. Έλεγξε τη σύνδεση με τον server και δοκίμασε ξανά.'
+        : 'Could not load the leaderboard. Check the server connection and try again.')
     } finally {
       setLeaderboardLoading(false)
     }
@@ -1291,6 +1340,7 @@ export default function PalermoClient() {
     const matchId = matchIdRef.current
     if (!session?.access_token || !roleId || !matchId || matchResultRecordedRef.current) return
     matchResultRecordedRef.current = true
+    setMatchResultError('')
     try {
       const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/palermo_record_match_result_v2`, {
         method: 'POST',
@@ -1298,29 +1348,44 @@ export default function PalermoClient() {
         body: JSON.stringify({
           p_match_id: matchId,
           p_won: didRoleWin(winner, roleId),
-          p_mvp: !!mvpName && String(mvpName) === String(name),
+          p_mvp: !!mvpName && String(mvpName).trim().toLocaleLowerCase() === String(name).trim().toLocaleLowerCase(),
           p_role_id: roleId,
           p_winner: winner || 'unknown',
           p_rounds: Math.max(1, Number(roundRef.current || 1)),
           p_player_count: gameRosterRef.current.length,
         }),
       })
-      if (!res.ok) throw new Error('stats_update_failed')
-      const data = await res.json()
-      const updated = Array.isArray(data) ? data[0] : data
-      if (updated?.id) {
+      const payload = await res.json().catch(() => null)
+      if (!res.ok) {
+        const detail = [payload?.message, payload?.details, payload?.hint]
+          .filter(value => typeof value === 'string' && value.trim())
+          .join(' ')
+        throw new Error(detail || `HTTP ${res.status}`)
+      }
+
+      const updated = Array.isArray(payload) ? payload[0] : payload
+      const refreshed = updated?.id
+        ? updated
+        : await loadProfile(session.user?.id, session.access_token, session.user?.user_metadata?.username)
+      if (refreshed?.id) {
         const previous = new Set(profile?.achievements || [])
-        const unlocked = (updated.achievements || []).filter(id => !previous.has(id))
-        setProfile(updated)
+        const unlocked = (refreshed.achievements || []).filter(id => !previous.has(id))
+        setProfile(refreshed)
         if (unlocked.length) {
           const badge = achievementById(unlocked[unlocked.length - 1])
-          setAchievementToast({ badge, extra: Math.max(0, unlocked.length - 1) })
-          setTimeout(() => setAchievementToast(null), 5000)
+          if (badge) {
+            setAchievementToast({ badge, extra: Math.max(0, unlocked.length - 1) })
+            setTimeout(() => setAchievementToast(null), 5000)
+          }
         }
       }
       fetchMatchHistory()
-    } catch {
+    } catch (error) {
+      console.error('Palermo match result could not be saved:', error)
       matchResultRecordedRef.current = false
+      setMatchResultError(lang === 'el'
+        ? 'Το αποτέλεσμα δεν αποθηκεύτηκε. Έλεγξε τη σύνδεση και πάτησε «Προσπάθεια ξανά».'
+        : 'Your result was not saved. Check the connection and tap “Try again”.')
     }
   }
 
@@ -2880,6 +2945,7 @@ export default function PalermoClient() {
     privateRolesRef.current.clear()
     matchResultRecordedRef.current = false
     matchFinishedRef.current = false
+    setMatchResultError('')
     setPhase('night')
     phaseRef.current = 'night'
     setRound(1)
@@ -3775,6 +3841,7 @@ export default function PalermoClient() {
     setGameMvp('')
     matchResultRecordedRef.current = false
     matchFinishedRef.current = false
+    setMatchResultError('')
     setKamikazeUsed(false)
     kamikazeUsedRef.current = new Set()
     setDayMessages([])
@@ -5257,6 +5324,7 @@ export default function PalermoClient() {
             <div className="roleEmoji">🏁</div>
             <h2>{gameWinner === 'madness' ? t('madnessWins') : gameWinner === 'killers' ? t('killersWin') : gameWinner === 'citizens' ? t('citizensWin') : t('gameOver')}</h2>
             {gameMvp && <div className="mvpBanner"><small>{t('mvp')}</small><strong>★ {gameMvp}</strong></div>}
+            {matchResultError && <div className="prototypeNotice">{matchResultError}<button className="wide" onClick={() => recordMatchResult(gameWinner, gameMvp)}>{lang === 'el' ? 'ΠΡΟΣΠΑΘΕΙΑ ΞΑΝΑ' : 'TRY AGAIN'}</button></div>}
             <div className="roleRevealList">
               <div className="cardTitle"><span>{t('allRoles')}</span><b>{gameRoster.length}</b></div>
               {gameRoster.map(p => (
@@ -5520,7 +5588,7 @@ export default function PalermoClient() {
       )}
 
       {publicProfileOpen && (
-        <div className="authBackdrop" onClick={() => setPublicProfileOpen(false)}>
+        <div className="authBackdrop publicProfileBackdrop" onClick={() => setPublicProfileOpen(false)}>
           <div className="authModal publicProfileModal card" onClick={e => e.stopPropagation()}>
             <div className="authHead">
               <div>
