@@ -911,13 +911,32 @@ export default function PalermoClient() {
         headers: authHeaders(),
         body: JSON.stringify({ refresh_token: parsed.refresh_token }),
       })
-      if (!res.ok) throw new Error('refresh_failed')
-      const session = await res.json()
-      saveAuthSession(session)
-      await loadProfile(session.user?.id, session.access_token, session.user?.user_metadata?.username)
-    } catch {
-      saveAuthSession(null)
-      setProfile(null)
+      const payload = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        const error = new Error(payload?.msg || payload?.message || payload?.error_description || `HTTP ${res.status}`)
+        error.status = res.status
+        error.code = payload?.code || payload?.error || ''
+        throw error
+      }
+      saveAuthSession(payload)
+      await loadProfile(payload.user?.id, payload.access_token, payload.user?.user_metadata?.username)
+    } catch (error) {
+      console.error('Palermo saved-session restore failed:', error)
+      const errorCode = `${error?.code || ''} ${error?.message || ''}`.toLowerCase()
+      const definitelyInvalidSession = [400, 401, 403].includes(Number(error?.status)) &&
+        /invalid|expired|revoked|refresh.?token|token.?not.?found/.test(errorCode)
+
+      // A paused or unreachable backend is a transient failure, not proof that the
+      // user's refresh token is invalid. Keep it so the next visit can recover.
+      if (definitelyInvalidSession) {
+        saveAuthSession(null)
+        setProfile(null)
+      } else {
+        setAuthStatus('error')
+        setAuthMessage(lang === 'el'
+          ? 'Δεν ήταν δυνατή η σύνδεση στον server. Η αποθηκευμένη σύνδεσή σου διατηρήθηκε· δοκίμασε ξανά όταν επανέλθει η υπηρεσία.'
+          : 'Could not reconnect to the server. Your saved sign-in was kept; try again when the service is available.')
+      }
     }
   }
 
