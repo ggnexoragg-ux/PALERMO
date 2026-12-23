@@ -11,9 +11,9 @@
     "desktop:pack": "electron-builder --win nsis --x64 --publish never"
   },
   "dependencies": {
-    "next": "15.5.26",
-    "react": "19.1.1",
-    "react-dom": "19.1.1"
+    "next": "15.5.31",
+    "react": "19.1.10",
+    "react-dom": "19.1.10"
   },
   "devDependencies": {
     "electron": "^38.2.0",
