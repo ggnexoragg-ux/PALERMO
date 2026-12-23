@@ -1162,7 +1162,7 @@ export default function PalermoClient() {
     setLeaderboardLoading(true)
     setLeaderboardError('')
     try {
-      const res = await fetch(`${SUPABASE_URL}/rest/v1/palermo_profiles?select=id,username,avatar_url,games_played,wins,losses,mvps,achievements&games_played=gt.0&order=wins.desc,mvps.desc,games_played.desc&limit=100`, {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/palermo_profiles?select=id,username,avatar_url,games_played,wins,losses,mvps,achievements&games_played=gt.0&order=wins.desc,games_played.asc,mvps.desc&limit=100`, {
         headers: REGISTRY_HEADERS,
         cache: 'no-store',
       })
