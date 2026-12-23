@@ -14,7 +14,10 @@ export const metadata = {
   icons: {
     icon: '/palermo-icon.svg',
     apple: '/palermo-icon.svg'
-  },
+  }
+}
+
+export const viewport = {
   themeColor: '#08070d'
 }
 
